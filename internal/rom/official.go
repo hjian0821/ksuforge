@@ -116,13 +116,16 @@ func findOfficialRecovery(ctx context.Context, client *http.Client, codename, ve
 		return Release{}, i18n.WrapError("error.official_response", err)
 	}
 	var response struct {
-		Current otaROM `json:"CurrentRom"`
-		Latest  otaROM `json:"LatestRom"`
+		Current otaROM   `json:"CurrentRom"`
+		Latest  otaROM   `json:"LatestRom"`
+		Mirrors []string `json:"MirrorList"`
 	}
 	if err := json.Unmarshal(plain, &response); err != nil {
 		return Release{}, i18n.WrapError("error.official_response", err)
 	}
-	for _, candidate := range []otaROM{response.Current, response.Latest} {
+	mirrors := trustedMirrors(response.Mirrors)
+	// LatestRom carries the signed filename; prefer it when both entries match.
+	for _, candidate := range []otaROM{response.Latest, response.Current} {
 		if candidate.Version != version || candidate.Device != device || candidate.Type != "rom" {
 			continue
 		}
@@ -147,13 +150,36 @@ func findOfficialRecovery(ctx context.Context, client *http.Client, codename, ve
 		if err != nil || len(checksum) != 16 {
 			continue
 		}
-		downloadURL := "https://bigota.d.miui.com/" + version + "/" + file.String()
+		base := "https://bigota.d.miui.com"
+		if len(mirrors) > 0 {
+			base = mirrors[0]
+		}
+		downloadURL := base + "/" + version + "/" + file.String()
 		if err := ValidateOfficialURL(downloadURL); err != nil {
 			return Release{}, err
 		}
-		return Release{Version: version, URL: downloadURL, MD5: strings.ToLower(candidate.MD5), Size: candidate.Size}, nil
+		return Release{Version: version, URL: downloadURL, MD5: strings.ToLower(candidate.MD5), Size: candidate.Size, Mirrors: mirrors}, nil
 	}
 	return Release{}, i18n.NewError("error.official_no_match", codename, version)
+}
+
+// trustedMirrors keeps HTTPS mirror bases announced by the official update
+// service; HTTP entries and non-Xiaomi hosts are dropped.
+func trustedMirrors(raw []string) []string {
+	seen := map[string]bool{}
+	var mirrors []string
+	for _, entry := range raw {
+		base := strings.TrimRight(strings.TrimSpace(entry), "/")
+		if base == "" || seen[base] {
+			continue
+		}
+		if ValidateMirrorBaseURL(base) != nil || ValidateOfficialURL(base) != nil {
+			continue
+		}
+		seen[base] = true
+		mirrors = append(mirrors, base)
+	}
+	return mirrors
 }
 
 func otaDevice(codename, version string) (string, error) {

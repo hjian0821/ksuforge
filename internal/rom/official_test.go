@@ -25,7 +25,17 @@ func testOfficialROM() otaROM {
 
 func otaResponse(t *testing.T, current, latest otaROM) string {
 	t.Helper()
-	data, err := json.Marshal(map[string]otaROM{"CurrentRom": current, "LatestRom": latest})
+	return otaResponseWithMirrors(t, current, latest, nil)
+}
+
+func otaResponseWithMirrors(t *testing.T, current, latest otaROM, mirrors []string) string {
+	t.Helper()
+	payload := struct {
+		CurrentRom otaROM   `json:"CurrentRom"`
+		LatestRom  otaROM   `json:"LatestRom"`
+		MirrorList []string `json:"MirrorList"`
+	}{current, latest, mirrors}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +151,48 @@ func TestOfficialLatestMustMatchAndBeFullROM(t *testing.T) {
 		if !match && err == nil {
 			t.Fatal("substituted latest version")
 		}
+	}
+}
+
+func TestOfficialUsesMirrorList(t *testing.T) {
+	latest := testOfficialROM()
+	latest.Filename += "?t=123&s=abc"
+	client := &http.Client{Transport: otaTransport(func(*http.Request) (*http.Response, error) {
+		return textResponse(otaResponseWithMirrors(t, otaROM{}, latest, []string{
+			"https://superota.d.miui.com/",
+			"http://superota.d.miui.com",
+			"https://ultimateota.d.miui.com",
+		}), http.StatusOK), nil
+	})}
+	got, err := findOfficialRecovery(context.Background(), client, "dada", testVersion, "17")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantURL := "https://superota.d.miui.com/" + testVersion + "/" + latest.Filename
+	if got.URL != wantURL {
+		t.Fatalf("URL = %q, want %q", got.URL, wantURL)
+	}
+	if want := "https://superota.d.miui.com,https://ultimateota.d.miui.com"; strings.Join(got.Mirrors, ",") != want {
+		t.Fatalf("Mirrors = %v, want %s", got.Mirrors, want)
+	}
+}
+
+func TestOfficialIgnoresUntrustedMirrors(t *testing.T) {
+	client := &http.Client{Transport: otaTransport(func(*http.Request) (*http.Response, error) {
+		return textResponse(otaResponseWithMirrors(t, otaROM{}, testOfficialROM(), []string{
+			"http://superota.d.miui.com",
+			"https://mirror.example.com",
+		}), http.StatusOK), nil
+	})}
+	got, err := findOfficialRecovery(context.Background(), client, "dada", testVersion, "17")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://bigota.d.miui.com/" + testVersion + "/" + testFilename; got.URL != want {
+		t.Fatalf("URL = %q, want %q", got.URL, want)
+	}
+	if len(got.Mirrors) != 0 {
+		t.Fatalf("Mirrors = %v, want none", got.Mirrors)
 	}
 }
 

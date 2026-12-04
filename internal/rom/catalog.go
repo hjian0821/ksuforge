@@ -24,6 +24,7 @@ type Release struct {
 	URL     string
 	MD5     string
 	Size    string
+	Mirrors []string // official HTTPS mirror bases for this package
 }
 
 type rss struct {

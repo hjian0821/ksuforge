@@ -90,7 +90,7 @@ func DownloadWithOptions(ctx context.Context, client *http.Client, release Relea
 		return existing, nil
 	}
 
-	mirrors, err := probeMirrors(ctx, client, release.URL, options.Mirrors, out)
+	mirrors, err := probeMirrors(ctx, client, release, options.Mirrors, out)
 	if err != nil {
 		return "", err
 	}
@@ -161,14 +161,22 @@ func localROMCandidates(outputDir, destination, version string) ([]string, error
 	return candidates, nil
 }
 
-func candidateMirrors(raw string, configured []string) []string {
-	u, err := url.Parse(raw)
+func candidateMirrors(release Release, configured []string) []string {
+	u, err := url.Parse(release.URL)
 	if err != nil {
-		return []string{raw}
+		return []string{release.URL}
 	}
 	seen := map[string]bool{}
-	result := make([]string, 0, len(configured)+4)
+	result := make([]string, 0, len(release.Mirrors)+len(configured)+4)
 	for _, base := range configured {
+		candidate, err := configuredMirrorURL(base, u)
+		if err != nil || seen[candidate] {
+			continue
+		}
+		seen[candidate] = true
+		result = append(result, candidate)
+	}
+	for _, base := range release.Mirrors {
 		candidate, err := configuredMirrorURL(base, u)
 		if err != nil || seen[candidate] {
 			continue
@@ -210,13 +218,13 @@ func ValidateMirrorBaseURL(raw string) error {
 	return nil
 }
 
-func probeMirrors(ctx context.Context, client *http.Client, raw string, configured []string, out io.Writer) ([]mirrorProbe, error) {
+func probeMirrors(ctx context.Context, client *http.Client, release Release, configured []string, out io.Writer) ([]mirrorProbe, error) {
 	logger := logging.WithWriter(out, logging.Language(ctx))
 	type result struct {
 		probe mirrorProbe
 		err   error
 	}
-	candidates := candidateMirrors(raw, configured)
+	candidates := candidateMirrors(release, configured)
 	results := make(chan result, len(candidates))
 	for _, candidate := range candidates {
 		go func(candidate string) {
@@ -392,7 +400,8 @@ func downloadChunk(ctx context.Context, client *http.Client, file *os.File, inde
 	want := end - start + 1
 	var lastErr error
 	for attempt := 0; attempt < len(mirrors)*2; attempt++ {
-		mirror := mirrors[(index+attempt)%len(mirrors)]
+		// Always start from the fastest mirror and only fail over on retry.
+		mirror := mirrors[attempt%len(mirrors)]
 		req, err := rangeRequest(ctx, mirror.URL, start, end)
 		if err != nil {
 			return err

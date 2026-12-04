@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -183,6 +184,24 @@ func TestConfiguredMirrorURLKeepsOTAPath(t *testing.T) {
 	want := "https://mirror.example.com/xiaomi/OS3.0.1/dada%20ota.zip"
 	if got != want {
 		t.Fatalf("mirror URL = %q, want %q", got, want)
+	}
+}
+
+func TestCandidateMirrorsIncludesOfficialMirrors(t *testing.T) {
+	release := Release{
+		URL:     "https://bigota.d.miui.com/OS4.0.5.0.XOCCNXM/dada.zip?t=1&s=2",
+		Mirrors: []string{"https://superota.d.miui.com", "https://bigota.d.miui.com"},
+	}
+	got := candidateMirrors(release, []string{"https://mirror.example.com/xiaomi"})
+	want := []string{
+		"https://mirror.example.com/xiaomi/OS4.0.5.0.XOCCNXM/dada.zip?t=1&s=2",
+		"https://superota.d.miui.com/OS4.0.5.0.XOCCNXM/dada.zip?t=1&s=2",
+		"https://bigota.d.miui.com/OS4.0.5.0.XOCCNXM/dada.zip?t=1&s=2",
+		"https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.5.0.XOCCNXM/dada.zip?t=1&s=2",
+		"https://hugeota.d.miui.com/OS4.0.5.0.XOCCNXM/dada.zip?t=1&s=2",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("candidates =\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
